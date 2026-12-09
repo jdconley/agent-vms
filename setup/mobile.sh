@@ -9,10 +9,19 @@ if [ "$(id -u)" -ne 0 ]; then
   exit 1
 fi
 if ! command -v tailscale >/dev/null; then
+  # shellcheck disable=SC1091
+  . /etc/os-release
+  case "${VERSION_CODENAME:-}" in
+    noble|resolute) codename="$VERSION_CODENAME" ;;
+    *)
+      echo "Unsupported Ubuntu codename for Tailscale: ${VERSION_CODENAME:-unknown}." >&2
+      exit 1 ;;
+  esac
   install -d -m 0755 /usr/share/keyrings
-  curl -fsSL https://pkgs.tailscale.com/stable/ubuntu/noble.noarmor.gpg -o /usr/share/keyrings/tailscale-archive-keyring.gpg
-  curl -fsSL https://pkgs.tailscale.com/stable/ubuntu/noble.tailscale-keyring.list -o /etc/apt/sources.list.d/tailscale.list
-  apt-get update -qq
+  curl --proto '=https' --tlsv1.2 -fsSL "https://pkgs.tailscale.com/stable/ubuntu/${codename}.noarmor.gpg" -o /usr/share/keyrings/tailscale-archive-keyring.gpg
+  chmod 644 /usr/share/keyrings/tailscale-archive-keyring.gpg
+  curl --proto '=https' --tlsv1.2 -fsSL "https://pkgs.tailscale.com/stable/ubuntu/${codename}.tailscale-keyring.list" -o /etc/apt/sources.list.d/tailscale.list
+  apt-get -o DPkg::Lock::Timeout=120 update -qq
   DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=120 install -y tailscale
 fi
 systemctl enable --now tailscaled

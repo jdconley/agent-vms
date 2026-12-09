@@ -3,16 +3,22 @@
 set -euo pipefail
 require_ubuntu() {
   if [ "$(uname -s)" != Linux ] || [ ! -r /etc/os-release ]; then
-    echo 'Requires Ubuntu 24.04 x86-64. Use --host user@ubuntu-machine.' >&2
+    echo 'Requires Ubuntu 24.04 or 26.04 x86-64. Use --host user@ubuntu-machine.' >&2
     return 1
   fi
   # shellcheck disable=SC1091
   . /etc/os-release
-  if [ "$ID" != ubuntu ] || [ "$VERSION_ID" != 24.04 ] || [ "$(uname -m)" != x86_64 ]; then
-    echo 'Requires Ubuntu 24.04 x86-64; this machine is unsupported.' >&2
+  if [ "${ID:-}" != ubuntu ] || [ "$(uname -m)" != x86_64 ]; then
+    echo 'Requires Ubuntu 24.04 or 26.04 x86-64; this machine is unsupported.' >&2
     return 1
   fi
-  echo 'Ubuntu 24.04 x86-64 detected.' >&2
+  case "${VERSION_ID:-}" in
+    24.04|26.04) ;;
+    *)
+      echo 'Requires Ubuntu 24.04 or 26.04 x86-64; this machine is unsupported.' >&2
+      return 1 ;;
+  esac
+  echo "Ubuntu $VERSION_ID x86-64 detected." >&2
 }
 require_root() {
   if [ "$(id -u)" -ne 0 ]; then

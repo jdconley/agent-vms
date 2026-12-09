@@ -40,8 +40,8 @@ creates an `agent` user with sudo access and installs system packages and servic
   cd agent-vms
   ```
 - Your laptop/controller needs Python 3.10+ and OpenSSH. Linux and macOS work.
-- The target needs **Ubuntu 24.04 x86-64**, Python 3, and SSH access as root or
-  a user with passwordless sudo. Check that `ssh you@host true` works first.
+- The target needs **Ubuntu 24.04 or 26.04 x86-64**, Python 3, and SSH access as
+  root or a user with passwordless sudo. Check that `ssh you@host true` works first.
   SSH config aliases, identity files, custom ports and ProxyJump are supported
   through your normal `~/.ssh/config`.
 - The SSH server must allow local TCP forwarding to loopback (`AllowTcpForwarding
@@ -184,18 +184,21 @@ port forwarding. [T3 remote-access documentation](https://github.com/pingdotgg/t
 
 ## What agents get
 
-- T3 Code plus Codex, Claude Code, OpenCode, Cursor CLI and Grok Build CLIs
-- Node.js 22, Python 3, Git, GitHub CLI (`gh`), build tools, jq and unzip
+- T3 Code plus Codex, Claude Code, Gemini Antigravity CLI (`agy`), OpenCode v2,
+  Cursor CLI (`cursor-agent`) and unified Grok Build (`grok`) CLIs
+- Node.js 26 LTS, Python 3, Git, GitHub CLI (`gh`), build tools, jq and unzip
+- Automatic Ubuntu security updates (`unattended-upgrades`)
 - Xfce desktop, Google Chrome, xdotool and scrot
 - `record-start LABEL` / `record-stop` for screen recordings
 - `/home/agent/workspaces` for projects; persistent files across restarts
 - Global tool instructions describing the desktop and recording workflow
+  (including `~/.codex/AGENTS.md`, `~/.claude/CLAUDE.md`,
+  `~/.config/opencode/AGENTS.md` and `~/.gemini/GEMINI.md`)
 
-Use `cursor-agent` for Cursor CLI and `grok` for Grok Build inside the VM. Both
-come from their official installers; Cursor's also adds an `agent` command in
-login shells. Sign in with `cursor-agent login` or `grok login` using your own account.
-These are terminal tools; their availability in T3's provider selector depends
-on T3's upstream support.
+Use `agy` for Google Antigravity CLI, `cursor-agent` for Cursor CLI and `grok`
+for Grok Build inside the VM. All come from their official installers. Sign in
+with `agy`, `cursor-agent login` or `grok login` using your own account.
+Provider availability in T3's selector depends on T3's upstream support.
 
 Recordings stop after at most 15 minutes. `record-stop` finishes earlier; videos
 remain in `/home/agent/recordings` until you remove them or delete the VM.
@@ -210,20 +213,21 @@ internet. See [SECURITY.md](SECURITY.md) for the trust model and limits.
 The coding tools are installed as the VM's `agent` user, so each tool's own
 updater works as it would on a laptop. A daily timer also runs every tool's
 update command (`claude update`, `codex update`, `opencode upgrade`,
-`cursor-agent update`, `grok update`); Codex needs this because it does not
-update itself while a desktop app drives it. T3 updates when its service starts
-(VM boot, `up` or `update`), never under running agent sessions; if npm is
-unreachable, the installed version starts.
+`cursor-agent update`, `grok update`, `agy update`); Codex needs this because it
+does not update itself while a desktop app drives it. T3 updates when its
+service starts (VM boot, `up` or `update`), never under running agent sessions;
+if npm is unreachable, the installed version starts. Ubuntu security updates
+are enabled automatically via `unattended-upgrades`.
 
-To update now, for example when a desktop app needs a newer `codex`:
+To apply OS/repository security patches and update every coding tool now:
 
 ```bash
 ./agent-vm update my-project --host you@linux-server
 ```
 
-It restarts T3 only if a newer T3 exists, which ends running agent sessions,
-then checks health and prints each tool's version. Updater logs are in the VM:
-`journalctl -u agent-vms-update`.
+It upgrades apt packages, runs every CLI updater, restarts T3 only if a newer T3
+exists (which ends running agent sessions), then checks health and prints each
+tool's version. Updater logs are in the VM: `journalctl -u agent-vms-update`.
 
 Because tools track their latest releases, installs are not reproducible and
 VMs can run different versions. Only the Node.js major version is fixed, in

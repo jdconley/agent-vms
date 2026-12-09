@@ -1,6 +1,5 @@
 from pathlib import Path
 import subprocess
-import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -9,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class InstallTests(unittest.TestCase):
     def test_guest_installer_rejects_unsupported_os_before_mutations(self):
         result = subprocess.run(["bash", str(ROOT / "setup/install-guest.sh"), "--check"], capture_output=True, text=True)
-        self.assertIn("Ubuntu 24.04", result.stdout + result.stderr)
+        self.assertIn("Ubuntu 24.04 or 26.04", result.stdout + result.stderr)
 
     def test_service_templates_never_listen_publicly(self):
         path = ROOT / "setup/install-guest.sh"
@@ -27,13 +26,14 @@ class InstallTests(unittest.TestCase):
         self.assertIn("runuser -u agent -- env HOME=/home/agent bash /usr/local/lib/agent-vms/install-agent-tools.sh",
                       script)
         for mapping in ("t3:.local/bin/t3", "codex:.local/bin/codex", "opencode:.local/bin/opencode",
-                        "claude:.local/bin/claude", "cursor-agent:.local/bin/cursor-agent", "grok:.grok/bin/grok"):
+                        "claude:.local/bin/claude", "agy:.local/bin/agy",
+                        "cursor-agent:.local/bin/cursor-agent", "grok:.grok/bin/grok"):
             self.assertIn(mapping, script)
         self.assertIn('ln -sfn "/home/agent/${link#*:}" "/usr/local/bin/${link%%:*}"', script)
 
     def test_earlier_root_installs_are_removed(self):
         script = (ROOT / "setup/install-guest.sh").read_text()
-        self.assertIn("for package in t3 @openai/codex @anthropic-ai/claude-code opencode-ai; do", script)
+        self.assertIn("for package in t3 @openai/codex @anthropic-ai/claude-code opencode-ai @opencode/cli; do", script)
         self.assertIn('npm uninstall --global "${legacy[@]}"', script)
         self.assertIn("rm -rf /usr/local/lib/agent-vms/tools", script)
         # npm uninstall leaves empty scope directories behind.
@@ -54,6 +54,20 @@ class InstallTests(unittest.TestCase):
             self.assertIn(setting, script)
         self.assertIn("systemctl enable --now agent-vms-update.timer", script)
 
+    def test_guest_installer_enables_os_security_patching(self):
+        script = (ROOT / "setup/install-guest.sh").read_text()
+        self.assertIn("unattended-upgrades", script)
+        self.assertIn("apt-daily-upgrade.timer unattended-upgrades.service", script)
+        self.assertIn("apt-get -o DPkg::Lock::Timeout=120 upgrade -y", script)
+
+    def test_external_downloads_require_https_tls_1_2(self):
+        for relpath in ("setup/install-guest.sh", "setup/install-agent-tools.sh", "setup/mobile.sh"):
+            curls = [line.strip() for line in (ROOT / relpath).read_text().splitlines()
+                     if line.lstrip().startswith(("curl ", "if ! curl "))]
+            self.assertTrue(curls, relpath)
+            for line in curls:
+                self.assertIn("--proto '=https' --tlsv1.2", line, f"{relpath}: {line}")
+
     def test_services_use_the_agents_tool_path(self):
         # Tools check PATH to find their own installs (Claude warns without it).
         script = (ROOT / "setup/install-guest.sh").read_text()
@@ -71,10 +85,11 @@ class InstallTests(unittest.TestCase):
         settings = [line.split("=", 1)[0] for line in (ROOT / "versions.env").read_text().splitlines()
                     if line and not line.startswith("#")]
         self.assertEqual(settings, ["NODE_MAJOR"])
+        self.assertIn("NODE_MAJOR=26", (ROOT / "versions.env").read_text())
 
     def test_health_runs_every_agent_owned_coding_tool(self):
         health = (ROOT / "setup/health.sh").read_text()
-        self.assertIn("for tool in t3 codex claude opencode cursor-agent grok; do", health)
+        self.assertIn("for tool in t3 codex claude opencode cursor-agent grok agy; do", health)
         # A leftover root copy would shadow the agent's self-updating one.
         self.assertIn('case "$(readlink -f "/usr/local/bin/$tool")" in /home/agent/*)', health)
 
@@ -93,8 +108,10 @@ class InstallTests(unittest.TestCase):
                      if line.startswith("for tool in") and "t3" in line)
         self.assertIn(" gh ", f" {tools} ")
 
-    def test_agents_are_told_how_github_sign_in_works(self):
+    def test_agents_are_told_how_github_sign_in_works_and_gemini_instructions_exist(self):
         script = (ROOT / "setup/install-guest.sh").read_text()
+        self.assertIn(".gemini/GEMINI.md", script)
+        self.assertIn("Antigravity CLI (agy)", script)
         self.assertIn("gh auth status", script)
         self.assertIn("never ask for a token", script.lower())
 

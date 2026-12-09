@@ -4,9 +4,10 @@ import re
 import shutil
 import socket
 
-from lib.agent_vm import PUBLIC_KEY, Error, run
+from lib.agent_vm import PUBLIC_KEY, Error, private_write, run
 
 HEADER = "# Managed by agent-vms. Rerun ./agent-vm ssh-config instead of editing.\n"
+TOKEN = re.compile(r"[A-Za-z0-9@._:-]+")
 
 
 def paths(home):
@@ -23,17 +24,11 @@ def alias(name, host):
     return f"avm-{target}"
 
 
-def private_write(path, text, mode=0o600):
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(text)
-    temporary.chmod(mode)
-    temporary.replace(path)
-
-
 def ensure_key(home):
     """A dedicated passphrase-free key lets GUI tools connect without an agent prompt."""
     directory, _, _, key = paths(home)
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    directory.chmod(0o700)
     if not key.exists():
         label = re.sub(r"[^A-Za-z0-9.-]+", "-", socket.gethostname())[:64] or "controller"
         run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", f"agent-vms@{label}", "-f", key])
@@ -50,6 +45,7 @@ def entries(config):
 def save(home, blocks, known):
     directory, config, known_hosts, _ = paths(home)
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    directory.chmod(0o700)
     private_write(config, HEADER + "".join("\n" + blocks[name] for name in sorted(blocks)))
     private_write(known_hosts, "".join(line + "\n" for line in known))
 
@@ -60,7 +56,9 @@ def known_lines(known_hosts, without):
 
 
 def write_entry(home, name, hostname, port, jump, host_key):
-    # These values come from the remote host; never let them add config lines.
+    # Never let any field inject extra SSH config lines or directives.
+    if not TOKEN.fullmatch(name or "") or not TOKEN.fullmatch(jump or ""):
+        raise Error("Invalid SSH alias or jump host; refusing to write SSH config.")
     if not PUBLIC_KEY.fullmatch(host_key or ""):
         raise Error("The VM returned an invalid SSH host key; refusing to trust it.")
     try:

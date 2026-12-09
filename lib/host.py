@@ -17,7 +17,7 @@ import uuid
 import xml.etree.ElementTree as ET
 
 from lib.agent_vm import (ROOT, STATE, Error, cloud_config, free_port, log,
-                          read_state, run, source_archive, start_tunnel, write_state)
+                          private_write, read_state, run, source_archive, start_tunnel, write_state)
 
 INSTANCES = STATE / "instances"
 BASES = Path("/var/lib/libvirt/images/agent-vms")
@@ -56,7 +56,7 @@ def locked():
 
 def require_root():
     if platform.system() != "Linux":
-        raise Error("This command needs Ubuntu 24.04 x86-64. Use --host user@linux-host from this machine.")
+        raise Error("This command needs Ubuntu 24.04 or 26.04 x86-64. Use --host user@linux-host from this machine.")
     if os.geteuid() != 0:
         raise Error("Run with sudo on this host, or use --host with a passwordless-sudo SSH account.")
 
@@ -101,8 +101,8 @@ def base_image():
     path = BASES / f"ubuntu-24.04-{digest}.qcow2"
     if not path.exists():
         temporary = BASES / "download.partial"
-        run(["curl", "--fail", "--location", "--retry", "3", "--connect-timeout", "15",
-             "--max-time", "1800", "--output", temporary, IMAGE_URL + IMAGE_NAME])
+        run(["curl", "--proto", "=https", "--tlsv1.2", "--fail", "--location", "--retry", "3",
+             "--connect-timeout", "15", "--max-time", "1800", "--output", temporary, IMAGE_URL + IMAGE_NAME])
         verify_image(temporary, digest)
         temporary.chmod(0o444)
         temporary.replace(path)
@@ -219,7 +219,7 @@ def publish_ssh(name, ip, port):
                                      f"[Socket]\nListenStream=127.0.0.1:{port}\n"
                                      "[Install]\nWantedBy=sockets.target\n"),
         SYSTEMD / f"{unit}.service": (f"[Unit]\nDescription=SSH relay to agent VM {name}\n"
-                                      f"[Service]\nDynamicUser=yes\n"
+                                      "[Service]\nDynamicUser=yes\n"
                                       f"ExecStart=/usr/lib/systemd/systemd-socket-proxyd {ip}:22\n"),
     }
     changed = [path for path, text in files.items() if not path.exists() or path.read_text() != text]
@@ -391,6 +391,7 @@ def control_path(directory):
 def host_tunnel(directory, ip):
     control = control_path(directory)
     control.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    control.parent.chmod(0o700)
     metadata = directory / "access.json"
     cmd = guest_command(directory, ip)
     if control.exists():
@@ -407,8 +408,7 @@ def host_tunnel(directory, ip):
     port = free_port()
     start_tunnel([*cmd[:-1], "-M", "-S", control, "-fNT", "-o", "ExitOnForwardFailure=yes",
                   "-L", f"127.0.0.1:{port}:127.0.0.1:3773", cmd[-1]])
-    metadata.write_text(json.dumps({"ip": ip, "port": port}))
-    metadata.chmod(0o600)
+    private_write(metadata, json.dumps({"ip": ip, "port": port}))
     return port
 
 

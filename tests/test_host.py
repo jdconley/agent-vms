@@ -67,12 +67,18 @@ class HostTests(unittest.TestCase):
             sums = io.BytesIO(f"{newer} *{host.IMAGE_NAME}\n".encode())
             stack.enter_context(patch.object(host, "BASES", bases))
             stack.enter_context(patch.object(host.urllib.request, "urlopen", return_value=sums))
+            curl_calls = []
+
             def download(argv, **kwargs):
+                curl_calls.append([str(x) for x in argv])
                 Path(argv[argv.index("--output") + 1]).write_bytes(image)
             stack.enter_context(patch.object(host, "run", side_effect=download))
             path = host.base_image()
             self.assertEqual(path, bases / f"ubuntu-24.04-{newer}.qcow2")
             self.assertEqual(json.loads((bases / "ubuntu-24.04.json").read_text())["sha256"], newer)
+            self.assertIn("--proto", curl_calls[0])
+            self.assertIn("=https", curl_calls[0])
+            self.assertIn("--tlsv1.2", curl_calls[0])
 
     def test_reconnect_reuses_live_host_tunnel(self):
         host = self.host()
