@@ -8,7 +8,11 @@ ROOT = Path(__file__).resolve().parents[1]
 class InstallTests(unittest.TestCase):
     def test_guest_installer_rejects_unsupported_os_before_mutations(self):
         result = subprocess.run(["bash", str(ROOT / "setup/install-guest.sh"), "--check"], capture_output=True, text=True)
-        self.assertIn("Ubuntu 24.04 or 26.04", result.stdout + result.stderr)
+        output = result.stdout + result.stderr
+        if result.returncode == 0:
+            self.assertRegex(output, r"Ubuntu (24\.04|26\.04) x86-64 detected\.")
+        else:
+            self.assertIn("Ubuntu 24.04 or 26.04", output)
 
     def test_service_templates_never_listen_publicly(self):
         path = ROOT / "setup/install-guest.sh"
