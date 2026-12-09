@@ -1,14 +1,14 @@
 #!/bin/bash
 # Bounded readiness check: systemd state alone does not prove HTTP/X11 readiness.
 set -euo pipefail
-for tool in t3 codex claude opencode cursor-agent grok gh google-chrome-stable ffmpeg xdotool scrot; do
+for tool in t3 codex claude opencode cursor-agent grok agy gh google-chrome-stable ffmpeg xdotool scrot; do
   command -v "$tool" >/dev/null || { echo "Missing tool: $tool" >&2; exit 1; }
 done
 runuser -u agent -- test -w /home/agent/.config || {
   echo 'Agent settings directory is not writable. Repair with: sudo install -d -m 0755 -o agent -g agent /home/agent/.config' >&2
   exit 1
 }
-for tool in t3 codex claude opencode cursor-agent grok; do
+for tool in t3 codex claude opencode cursor-agent grok agy; do
   # A leftover root copy would shadow the agent's self-updating one.
   case "$(readlink -f "/usr/local/bin/$tool")" in /home/agent/*) ;;
     *) echo "$tool is not the agent-owned, self-updating copy. Rerun the installer." >&2; exit 1 ;;

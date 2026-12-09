@@ -1,12 +1,12 @@
 #!/bin/bash
-# Keep the agent-owned coding tools current.
+# Keep system packages and agent-owned coding tools current.
 #   t3           before t3-serve starts: install a newer T3, never fail the start
 #   t3-outdated  exit 0 when npm has a different T3 than the installed one
 #   clis         run each coding CLI's own updater (as agent)
-#   now          as root: update CLIs, restart T3 only if newer, check health
+#   now          as root: apply apt security updates, update CLIs, restart T3 if newer, check health
 set -uo pipefail
 NPM_FETCH=(--fetch-timeout=20000 --fetch-retries=1)
-TOOLS=(t3 codex claude opencode cursor-agent grok)
+TOOLS=(t3 codex claude opencode cursor-agent grok agy)
 installed_t3() { t3 --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+[^ ]*' | head -n1; }
 latest_t3() { timeout 60 npm view "${NPM_FETCH[@]}" t3 version 2>/dev/null; }
 case "${1:-}" in
@@ -18,15 +18,18 @@ case "${1:-}" in
     fi
     [ "$latest" != "$(installed_t3)" ] || exit 0
     echo "Updating T3 to $latest before it starts…" >&2
-    npm_package_config_node_gyp_nodedir=/usr timeout 600 npm install -g "${NPM_FETCH[@]}" "t3@$latest" >&2 \
-      || echo 'T3 update failed; starting the installed version.' >&2
+    if npm_package_config_node_gyp_nodedir=/usr timeout 600 npm install -g "${NPM_FETCH[@]}" "t3@$latest" >&2; then
+      timeout 300 t3 --version >/dev/null 2>&1 || true
+    else
+      echo 'T3 update failed; starting the installed version.' >&2
+    fi
     exit 0 ;;
   t3-outdated)
     latest="$(latest_t3)"
     [ -n "$latest" ] && [ "$latest" != "$(installed_t3)" ] ;;
   clis)
     failed=()
-    for updater in "claude update" "codex update" "opencode upgrade" "cursor-agent update" "grok update"; do
+    for updater in "claude update" "codex update" "opencode upgrade" "cursor-agent update" "grok update" "agy update"; do
       echo "== $updater" >&2
       # Word splitting separates each command from its update subcommand.
       # shellcheck disable=SC2086
@@ -39,6 +42,15 @@ case "${1:-}" in
   now)
     [ "$(id -u)" = 0 ] || { echo 'Run as root.' >&2; exit 1; }
     status=0
+    if command -v apt-get >/dev/null 2>&1; then
+      echo '== apt security and package updates' >&2
+      if ! { apt-get -o DPkg::Lock::Timeout=120 update -qq >&2 && \
+        DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=120 upgrade -y \
+          -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold >&2; }; then
+        echo 'System package update failed; continuing with coding tool updates.' >&2
+        status=1
+      fi
+    fi
     systemctl start agent-vms-update.service || {
       echo 'Some tools did not update; see: journalctl -u agent-vms-update' >&2
       status=1

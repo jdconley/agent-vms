@@ -25,12 +25,17 @@ production multi-tenant service or an assurance against hypervisor exploits.
   trust-on-first-use on the isolated managed network.
 - Pairing URLs, auth codes, logs, recordings and VM disks can contain sensitive
   data. Do not publish these artifacts. Deleting a VM is not secure disk erasure.
-- System packages come from signed apt repositories. Coding tools install at
-  their latest releases and update themselves as `agent`: npm verifies registry
-  integrity and Claude Code's installer verifies Anthropic's SHA-256 manifest,
-  but the Cursor and Grok installers download over HTTPS without checksums.
-  Versions are not pinned, so VMs can differ and a compromised release would
-  reach them on the next update.
+- System packages come from signed apt repositories over HTTPS (TLS 1.2+).
+  Guest provisioning applies current apt security upgrades, enables Ubuntu
+  `unattended-upgrades`, and `agent-vm update` upgrades apt packages alongside
+  the coding tools.
+- Coding tools install at their latest releases over HTTPS (TLS 1.2+) and update
+  themselves as `agent`: npm verifies registry integrity (and T3 verifies its
+  GitHub Release SHA-256 checksums), Antigravity CLI verifies SHA-512 release
+  manifests, and Codex CLI, Claude Code and unified Grok Build verify SHA-256
+  checksums; the Cursor CLI installer downloads over HTTPS without a published
+  checksum. Versions are not pinned, so VMs can differ and a compromised release
+  would reach them on the next update.
 - The tools are writable by `agent` and linked from `/usr/local/bin`, so a
   root shell can run agent-controlled programs. `agent` already has
   passwordless sudo, so this adds no new boundary.

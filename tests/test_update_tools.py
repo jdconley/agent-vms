@@ -1,4 +1,4 @@
-"""The guest updater, run for real against fake npm, CLIs and systemd tools."""
+"""The guest updater, run for real against fake npm, apt-get, CLIs and systemd tools."""
 import os
 from pathlib import Path
 import shutil
@@ -10,7 +10,7 @@ from unittest.mock import patch
 from lib import agent_vm, host
 
 ROOT = Path(__file__).resolve().parents[1]
-CLIS = ("claude", "codex", "opencode", "cursor-agent", "grok")
+CLIS = ("claude", "codex", "opencode", "cursor-agent", "grok", "agy")
 
 FAKES = {
     "npm": '''#!/bin/bash
@@ -24,6 +24,10 @@ fi
 ''',
     "t3": '''#!/bin/bash
 echo "t3 v$INSTALLED_T3"
+''',
+    "apt-get": '''#!/bin/bash
+echo "apt-get $*" >> "$LOG"
+[ "${APT_FAIL:-0}" = 0 ]
 ''',
     # A real timeout is absent on macOS; the duration is not under test.
     "timeout": '''#!/bin/bash
@@ -74,7 +78,7 @@ class UpdateToolsTests(unittest.TestCase):
         shutil.copy(ROOT / "setup/update-tools.sh", self.script)
         (library / "health.sh").write_text('echo health >> "$LOG"; exit "${HEALTH_EXIT:-0}"\n')
         self.environment = {**os.environ, "PATH": f"{binary}{os.pathsep}{os.environ['PATH']}",
-                            "LOG": str(self.log), "INSTALLED_T3": "0.0.38"}
+                            "LOG": str(self.log), "INSTALLED_T3": "0.1.14"}
 
     def run_mode(self, mode, **environment):
         return subprocess.run(["bash", str(self.script), mode], capture_output=True, text=True,
@@ -84,15 +88,15 @@ class UpdateToolsTests(unittest.TestCase):
         return self.log.read_text().splitlines()
 
     def test_t3_installs_a_newer_registry_version(self):
-        result = self.run_mode("t3", REGISTRY_T3="0.0.42")
+        result = self.run_mode("t3", REGISTRY_T3="0.1.15")
         self.assertEqual(result.returncode, 0, result.stderr)
         installs = [call for call in self.calls() if call.startswith("npm install")]
         self.assertEqual(len(installs), 1)
         self.assertIn("-g", installs[0])
-        self.assertIn("t3@0.0.42", installs[0])
+        self.assertIn("t3@0.1.15", installs[0])
 
     def test_t3_leaves_the_current_version_alone(self):
-        result = self.run_mode("t3", REGISTRY_T3="0.0.38")
+        result = self.run_mode("t3", REGISTRY_T3="0.1.14")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(any(call.startswith("npm install") for call in self.calls()))
 
@@ -102,20 +106,20 @@ class UpdateToolsTests(unittest.TestCase):
         self.assertFalse(any(call.startswith("npm install") for call in self.calls()))
 
     def test_t3_starts_the_installed_version_when_install_fails(self):
-        result = self.run_mode("t3", REGISTRY_T3="0.0.42", NPM_INSTALL_EXIT="1")
+        result = self.run_mode("t3", REGISTRY_T3="0.1.15", NPM_INSTALL_EXIT="1")
         self.assertEqual(result.returncode, 0)
         self.assertIn("installed version", result.stderr)
 
     def test_t3_reinstalls_when_the_installed_t3_is_broken(self):
         # npm can drop T3's platform binary; that T3 then cannot report a version.
         (self.script.parent.parent / "bin/t3").write_text("#!/bin/bash\necho 'no build for this platform' >&2\nexit 1\n")
-        result = self.run_mode("t3", REGISTRY_T3="0.0.42")
+        result = self.run_mode("t3", REGISTRY_T3="0.1.15")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue(any("t3@0.0.42" in call for call in self.calls() if call.startswith("npm install")))
+        self.assertTrue(any("t3@0.1.15" in call for call in self.calls() if call.startswith("npm install")))
 
     def test_t3_outdated_reports_only_a_reachable_different_version(self):
-        self.assertEqual(self.run_mode("t3-outdated", REGISTRY_T3="0.0.42").returncode, 0)
-        self.assertNotEqual(self.run_mode("t3-outdated", REGISTRY_T3="0.0.38").returncode, 0)
+        self.assertEqual(self.run_mode("t3-outdated", REGISTRY_T3="0.1.15").returncode, 0)
+        self.assertNotEqual(self.run_mode("t3-outdated", REGISTRY_T3="0.1.14").returncode, 0)
         self.assertNotEqual(self.run_mode("t3-outdated").returncode, 0)
 
     def test_clis_runs_every_tools_own_updater_without_a_terminal(self):
@@ -123,38 +127,49 @@ class UpdateToolsTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.calls(), [
             "claude update no-terminal", "codex update no-terminal", "opencode upgrade no-terminal",
-            "cursor-agent update no-terminal", "grok update no-terminal"])
+            "cursor-agent update no-terminal", "grok update no-terminal", "agy update no-terminal"])
 
     def test_clis_continues_after_a_failure_and_reports_it(self):
         result = self.run_mode("clis", FAIL_TOOL="codex")
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(len(self.calls()), 5, "Later tools must still update")
+        self.assertEqual(len(self.calls()), 6, "Later tools must still update")
         self.assertIn("codex update", result.stderr)
 
     def test_now_restarts_t3_only_when_it_is_outdated(self):
-        result = self.run_mode("now", REGISTRY_T3="0.0.38")
+        result = self.run_mode("now", REGISTRY_T3="0.1.14")
         self.assertEqual(result.returncode, 0, result.stderr)
+        apt_calls = [call for call in self.calls() if call.startswith("apt-get ")]
+        self.assertTrue(any("update" in call for call in apt_calls))
+        self.assertTrue(any("upgrade -y" in call for call in apt_calls))
         self.assertIn("systemctl start agent-vms-update.service", self.calls())
         self.assertFalse(any("restart t3-serve" in call for call in self.calls()))
         self.assertIn("health", self.calls())
         self.assertIn("version codex codex 9.9.9", result.stdout.splitlines())
-        self.assertIn("version t3 t3 v0.0.38", result.stdout.splitlines())
+        self.assertIn("version agy agy 9.9.9", result.stdout.splitlines())
+        self.assertIn("version t3 t3 v0.1.14", result.stdout.splitlines())
 
     def test_now_warns_before_restarting_an_outdated_t3(self):
-        result = self.run_mode("now", REGISTRY_T3="0.0.42")
+        result = self.run_mode("now", REGISTRY_T3="0.1.15")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("systemctl restart t3-serve.service", self.calls())
         self.assertIn("sessions", result.stderr)
 
     def test_now_reports_failed_updates_but_still_lists_versions(self):
-        result = self.run_mode("now", REGISTRY_T3="0.0.38", SYSTEMCTL_FAIL="start agent-vms-update.service")
+        result = self.run_mode("now", REGISTRY_T3="0.1.14", SYSTEMCTL_FAIL="start agent-vms-update.service")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("journalctl -u agent-vms-update", result.stderr)
-        self.assertEqual(sum(line.startswith("version ") for line in result.stdout.splitlines()), 6)
+        self.assertEqual(sum(line.startswith("version ") for line in result.stdout.splitlines()), 7)
+
+    def test_now_continues_after_apt_failure(self):
+        result = self.run_mode("now", REGISTRY_T3="0.1.14", APT_FAIL="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("System package update failed", result.stderr)
+        self.assertIn("systemctl start agent-vms-update.service", self.calls())
+        self.assertEqual(sum(line.startswith("version ") for line in result.stdout.splitlines()), 7)
 
 
 class UpdateCommandTests(unittest.TestCase):
-    OUTPUT = "health ok\nversion codex codex-cli 0.157.0\nversion t3 t3 v0.0.42\nversionless line\n"
+    OUTPUT = "health ok\nversion codex codex-cli 0.175.0\nversion agy agy 1.5.27\nversion t3 t3 v0.1.15\nversionless line\n"
 
     def dispatch(self, *argv, power="running"):
         args = agent_vm.parser().parse_args(["update", *argv])
@@ -171,13 +186,15 @@ class UpdateCommandTests(unittest.TestCase):
             self.assertEqual(agent_vm.forwarded(agent_vm.parser().parse_args(["update", *argv])), expected)
 
     def test_versions_are_read_from_updater_output(self):
-        self.assertEqual(host.tool_versions(self.OUTPUT), {"codex": "codex-cli 0.157.0", "t3": "t3 v0.0.42"})
+        self.assertEqual(host.tool_versions(self.OUTPUT),
+                         {"codex": "codex-cli 0.175.0", "agy": "agy 1.5.27", "t3": "t3 v0.1.15"})
 
     def test_managed_vm_updates_through_the_management_channel(self):
         result, guest, _ = self.dispatch("demo")
         self.assertEqual(guest.call_args.args[2], "sudo -n /usr/local/lib/agent-vms/update-tools.sh now")
         self.assertGreaterEqual(guest.call_args.kwargs["timeout"], 3600, "Updating every tool can take a while")
-        self.assertEqual(result, {"status": "updated", "versions": {"codex": "codex-cli 0.157.0", "t3": "t3 v0.0.42"}})
+        self.assertEqual(result, {"status": "updated",
+                                  "versions": {"codex": "codex-cli 0.175.0", "agy": "agy 1.5.27", "t3": "t3 v0.1.15"}})
 
     def test_existing_vm_updates_locally(self):
         result, guest, run = self.dispatch()

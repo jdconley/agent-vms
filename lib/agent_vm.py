@@ -53,6 +53,19 @@ def cloud_config(name, public_key):
     }, indent=2) + "\n"
 
 
+def private_write(path, text, mode=0o600):
+    temporary = path.with_name(path.name + ".tmp")
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            os.fchmod(handle.fileno(), mode)
+            handle.write(text)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+    temporary.replace(path)
+
+
 def read_state(directory):
     try:
         state = json.loads((directory / "state.json").read_text())
@@ -66,10 +79,7 @@ def read_state(directory):
 
 
 def write_state(directory, state):
-    temporary = directory / "state.json.tmp"
-    temporary.write_text(json.dumps(state, indent=2) + "\n")
-    temporary.chmod(0o600)
-    temporary.replace(directory / "state.json")
+    private_write(directory / "state.json", json.dumps(state, indent=2) + "\n")
 
 
 def source_archive():
@@ -145,6 +155,7 @@ def start_tunnel(argv):
 def local_tunnel(host, port, name):
     directory = Path.home() / ".local/state/agent-vms/tunnels"
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    directory.chmod(0o700)
     identity = hashlib.sha256(f"{host}:{name}".encode()).hexdigest()[:16]
     control = directory / identity
     # A repeated connect replaces this tool's old tunnel, not other SSH sessions.
@@ -227,7 +238,7 @@ def parser():
         ("access", "Inspect the host-local pairing endpoint"),
         ("ssh-config", "Set up SSH as agent for Claude Code, Codex and editors"),
         ("authorize", "Authorize a controller SSH key (used by ssh-config)"),
-        ("update", "Update coding tools now; restarts T3 only for a newer version"),
+        ("update", "Apply OS security patches and update coding tools; restarts T3 only if newer"),
     ):
         sub = commands.add_parser(name, help=help_text)
         if name in ("up", "stop", "delete"):

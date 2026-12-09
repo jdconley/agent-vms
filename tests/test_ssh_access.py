@@ -88,6 +88,11 @@ class ControllerConfigTests(unittest.TestCase):
                 sshconfig.write_entry(self.home, "avm-demo", "127.0.0.1", 22200, "kvm-host", bad)
         with self.assertRaises(agent_vm.Error):
             sshconfig.write_entry(self.home, "avm-demo", "evil\n  ProxyCommand x", 22200, "kvm-host", HOST_KEY)
+        for bad in ("kvm-host\n  ProxyCommand evil", "kvm host", ""):
+            with self.assertRaises(agent_vm.Error):
+                sshconfig.write_entry(self.home, "avm-demo", "127.0.0.1", 22200, bad, HOST_KEY)
+            with self.assertRaises(agent_vm.Error):
+                sshconfig.write_entry(self.home, bad, "127.0.0.1", 22200, "kvm-host", HOST_KEY)
         for port in (0, 70000, "22\n  ProxyCommand x", True):
             with self.assertRaises(agent_vm.Error):
                 sshconfig.write_entry(self.home, "avm-demo", "127.0.0.1", port, "kvm-host", HOST_KEY)
